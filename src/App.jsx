@@ -4,6 +4,8 @@ import StatusBar from './components/StatusBar.jsx'
 import ChatPanel from './components/ChatPanel.jsx'
 import Lightbox from './components/Lightbox.jsx'
 import ScenariosPage from './pages/ScenariosPage.jsx'
+import GeneratePage from './pages/GeneratePage.jsx'
+import AdminSessionsPage from './pages/AdminSessionsPage.jsx'
 import s from './app.module.css'
 
 const API_BASE = import.meta.env.VITE_API_BASE || ''
@@ -81,26 +83,71 @@ export default function App() {
   // Manage-scenarios page overlay
   const [scenariosPageOpen, setScenariosPageOpen] = useState(false)
 
+  // Generate YAML page overlay (LLM-assisted scenario)
+  const [generatePageOpen, setGeneratePageOpen] = useState(false)
+
+  // Admin sessions monitor page overlay
+  const [adminSessionsOpen, setAdminSessionsOpen] = useState(false)
+
+  // Optional session name (admin có thể đặt label hiển thị màn admin)
+  const [sessionName, setSessionName] = useState('')
+
+  // Run mode: 'scenario' (chọn từ DB) | 'query' (NL → LLM gen YAML) | 'yaml' (paste YAML inline)
+  const [runMode, setRunMode] = useState('scenario')
+
+  // Query mode state
+  const [queryText, setQueryText] = useState('')
+  const [querySiteHint, setQuerySiteHint] = useState('')
+
+  // YAML mode state (paste inline hoặc edit YAML đã gen)
+  const [yamlText, setYamlText] = useState('')
+
+  // YAML đã gen từ query — lưu để hiển thị editor sau khi session created
+  const [generatedYaml, setGeneratedYaml] = useState(null)
+  // { yaml, scenario_id, model_used, tokens_in, tokens_out }
+
   const esRef = useRef(null)
 
   const addChat = useCallback((role, type, text, extra = {}) => {
     setChatMsgs(prev => [...prev, { role, type, text, timestamp: nowTime(), ...extra }])
   }, [])
 
+  // Admin elevation — show button kill-all chỉ khi admin
+  const [isAdmin, setIsAdmin] = useState(false)
+  const [killing, setKilling] = useState(false)
+  // killPhase: null | 'clearing' | 'waiting_restart' — drive button label trong khi
+  // poll /v1/health đợi pod K8s respawn sau khi worker self-exit.
+  const [killPhase, setKillPhase] = useState(null)
+
   // ── Load scenario list on mount ──────────────────────────────────────────
-  // Phase 1: session POST vẫn chạy qua Redis scenarios → chỉ list builtins.
-  // User-created scenarios chỉ hiện ở trang /scenarios (step 7.2).
+  // List cả builtin + user scenarios. Backend sync Redis khi Activate revision
+  // (xem routes/user_scenarios.py:publish_revision) → runner tìm thấy spec
+  // trong Redis cho cả 2 source_type.
   useEffect(() => {
     if (!USER_ID) {
       setScenarioError('VITE_USER_ID chưa set trong .env.local — không thể fetch scenarios')
       return
     }
-    userFetch('/v1/scenarios?source_type=builtin')
+    userFetch('/v1/scenarios')
       .then(list => {
         setScenarios(list)
         if (list.length > 0) setScenarioId(list[0].id)
       })
       .catch(err => setScenarioError(`Lỗi load scenarios: ${err.message}`))
+  }, [])
+
+  // Check admin status — gọi /v1/auth/me. ScenariosPage cũng làm tương tự
+  // nhưng App.jsx có lifecycle riêng nên check independent.
+  useEffect(() => {
+    fetch(`${API_BASE}/v1/auth/me`, {
+      headers: {
+        'X-User-Id': USER_ID,
+        'X-Admin-Token': localStorage.getItem('chang_admin_token') || '',
+      },
+    })
+      .then(r => r.ok ? r.json() : null)
+      .then(me => setIsAdmin(!!me?.is_admin))
+      .catch(() => setIsAdmin(false))
   }, [])
 
   // ── Load full spec when scenario changes ─────────────────────────────────
@@ -203,61 +250,105 @@ export default function App() {
     }
   }, [addChat])
 
+  const handleEditGeneratedYaml = useCallback(() => {
+    if (!generatedYaml?.yaml) return
+    // Copy YAML đã gen vào ô paste-YAML, switch mode → user sửa và chạy lại.
+    setYamlText(generatedYaml.yaml)
+    setRunMode('yaml')
+    addChat('agent', 'info', 'Đã copy YAML gen sang ô paste để sửa.')
+  }, [generatedYaml])
+
+  const handleCopyGeneratedYaml = useCallback(async () => {
+    if (!generatedYaml?.yaml) return
+    try {
+      await navigator.clipboard.writeText(generatedYaml.yaml)
+      addChat('agent', 'info', 'Đã copy YAML vào clipboard.')
+    } catch {
+      addChat('agent', 'error', 'Copy clipboard fail.')
+    }
+  }, [generatedYaml])
+
   const handleRun = useCallback(async () => {
-    if (!currentSpec) {
-      setErrorMsg('Chưa chọn scenario')
-      return
-    }
-
-    // Validate required
-    const missing = contextInputs
-      .filter(inp => inp.required)
-      .filter(inp => {
-        const v = formValues[inp.name]
-        return v === undefined || String(v).trim() === ''
-      })
-      .map(inp => inp.name)
-    if (missing.length > 0) {
-      setErrorMsg(`Thiếu field bắt buộc: ${missing.join(', ')}`)
-      setStatus('error')
-      return
-    }
-
+    // Build body khác nhau theo runMode. Reset state UI 1 lần ở đầu.
     setSteps([])
     setChatMsgs([])
-    setStatus('running')
     setErrorMsg('')
     setDuration(null)
+    setGeneratedYaml(null)
 
-    // Build context from inputs + coerce type
-    const context = {}
-    for (const inp of contextInputs) {
-      let v = formValues[inp.name]
-      if (inp.type === 'bool') {
-        context[inp.name] = v === undefined ? !!inp.default : !!v
-        continue
+    const body = { max_steps: maxSteps }
+    if (sessionName.trim()) body.name = sessionName.trim().slice(0, 120)
+
+    if (runMode === 'query') {
+      const q = queryText.trim()
+      if (!q) {
+        setErrorMsg('Query không được rỗng')
+        setStatus('error')
+        return
       }
-      if (v === undefined || String(v).trim() === '') {
-        if (inp.default !== null && inp.default !== undefined) v = inp.default
-        else continue
+      body.query = q
+      if (querySiteHint.trim()) body.query_site_hint = querySiteHint.trim()
+      addChat('agent', 'info', `Gửi query LLM gen YAML: "${q.slice(0, 60)}${q.length > 60 ? '…' : ''}"`)
+    } else if (runMode === 'yaml') {
+      const y = yamlText.trim()
+      if (!y) {
+        setErrorMsg('YAML không được rỗng')
+        setStatus('error')
+        return
       }
-      context[inp.name] = inp.type === 'number' ? Number(v) : v
+      body.scenario_yaml = y
+      addChat('agent', 'info', 'Chạy YAML inline (custom)')
+    } else {
+      // scenario mode (default)
+      if (!currentSpec) {
+        setErrorMsg('Chưa chọn scenario')
+        setStatus('error')
+        return
+      }
+      const missing = contextInputs
+        .filter(inp => inp.required)
+        .filter(inp => {
+          const v = formValues[inp.name]
+          return v === undefined || String(v).trim() === ''
+        })
+        .map(inp => inp.name)
+      if (missing.length > 0) {
+        setErrorMsg(`Thiếu field bắt buộc: ${missing.join(', ')}`)
+        setStatus('error')
+        return
+      }
+      const context = {}
+      for (const inp of contextInputs) {
+        let v = formValues[inp.name]
+        if (inp.type === 'bool') {
+          context[inp.name] = v === undefined ? !!inp.default : !!v
+          continue
+        }
+        if (v === undefined || String(v).trim() === '') {
+          if (inp.default !== null && inp.default !== undefined) v = inp.default
+          else continue
+        }
+        context[inp.name] = inp.type === 'number' ? Number(v) : v
+      }
+      body.scenario = scenarioId
+      if (Object.keys(context).length > 0) body.context = context
+      if (needsGoalOverride && formValues.__goal) body.goal = formValues.__goal
+      if (needsUrlOverride  && formValues.__url)  body.url  = formValues.__url
+      addChat('agent', 'info', `Bắt đầu scenario: ${scenarioId}`)
     }
 
-    const body = {
-      scenario: scenarioId,
-      context: Object.keys(context).length > 0 ? context : undefined,
-      max_steps: maxSteps,
-    }
-    if (needsGoalOverride && formValues.__goal)  body.goal = formValues.__goal
-    if (needsUrlOverride  && formValues.__url)   body.url  = formValues.__url
-
-    addChat('agent', 'info', `Bắt đầu scenario: ${scenarioId}`)
+    setStatus('running')
 
     try {
       const res = await fetch(`${API_BASE}/v1/sessions`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          // Truyền X-User-Id để API gắn user_id vào session record (admin
+          // monitor hiển thị ai tạo session). Backward compat: API không
+          // require header này cho POST /v1/sessions.
+          'X-User-Id': USER_ID,
+        },
         body: JSON.stringify(body),
       })
 
@@ -270,11 +361,28 @@ export default function App() {
         return
       }
 
-      const { session_id, stream_url, queue_position } = await res.json()
+      const payload = await res.json()
+      const { session_id, stream_url, queue_position } = payload
       setSessionId(session_id)
       setSessionStartedAt(new Date())
       const queueMsg = queue_position > 1 ? ` — hàng đợi #${queue_position}` : ''
       addChat('agent', 'info', `Session: ${session_id.slice(0, 8)}…${queueMsg}`)
+
+      // Mode query: API trả YAML đã LLM-gen ngay trong response create.
+      // Lưu để hiển thị editor — user có thể sửa và Re-run lại bằng mode yaml.
+      if (payload.generated_from_query && payload.scenario_yaml) {
+        setGeneratedYaml({
+          yaml: payload.scenario_yaml,
+          scenario_id: payload.scenario_id || '',
+          model_used: payload.model_used || '',
+          tokens_in: payload.tokens_in || 0,
+          tokens_out: payload.tokens_out || 0,
+        })
+        addChat(
+          'agent', 'info',
+          `LLM (${payload.model_used || '?'}) gen ${payload.tokens_out || 0} tokens output → YAML sẵn ở panel dưới.`,
+        )
+      }
 
       const es = new EventSource(`${API_BASE}${stream_url}`)
       esRef.current = es
@@ -284,8 +392,9 @@ export default function App() {
       addChat('agent', 'error', err.message)
       setStatus('error')
     }
-  }, [currentSpec, scenarioId, formValues, maxSteps, contextInputs,
-      needsGoalOverride, needsUrlOverride, addChat, attachSSE])
+  }, [runMode, currentSpec, scenarioId, formValues, maxSteps, contextInputs,
+      needsGoalOverride, needsUrlOverride, sessionName,
+      queryText, querySiteHint, yamlText, addChat, attachSSE])
 
   const handleResume = useCallback(async (answer) => {
     if (!sessionId) return
@@ -312,17 +421,113 @@ export default function App() {
     }
   }, [sessionId, addChat])
 
+  const handleKillAll = useCallback(async () => {
+    // 2-step confirmation — endpoint clear Redis state + signal worker self-exit
+    // (worker process os._exit → K8s respawn pod). Sau đó poll /v1/health đợi
+    // pod mới ready.
+    if (!confirm(
+      '⚠️ KILL + RESTART WORKER\n\n' +
+      'Hành động này sẽ:\n' +
+      '  1. Cancel TẤT CẢ session đang chạy + clear pending queue\n' +
+      '  2. Force worker process tự exit → K8s respawn pod mới (~20-30s)\n\n' +
+      'Tester khác đang chạy scenario sẽ MẤT session.\n' +
+      'Worker browser context (cookies, login state) cũng bị reset.\n\n' +
+      'Tiếp tục?'
+    )) return
+
+    const verify = prompt('Nhập "KILL" (chữ hoa) để xác nhận:')
+    if (verify !== 'KILL') {
+      alert('Hủy — không khớp.')
+      return
+    }
+
+    setKilling(true)
+    setKillPhase('clearing')
+    let killBody = null
+    try {
+      const res = await fetch(`${API_BASE}/v1/browser/kill-all`, {
+        method: 'POST',
+        headers: {
+          'X-User-Id': USER_ID,
+          'X-Admin-Token': localStorage.getItem('chang_admin_token') || '',
+        },
+      })
+      killBody = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        alert(`❌ Kill-all fail (${res.status}): ${killBody.detail || res.statusText}`)
+        return
+      }
+
+      // Reset UI state local NGAY — session cũ đã chết.
+      if (esRef.current) esRef.current.close()
+      setSessionId(null)
+      setSteps([])
+      setChatMsgs([])
+      setStatus('idle')
+      setErrorMsg('')
+      setDuration(null)
+
+      // Poll /v1/health đợi pod K8s respawn xong (workers_busy=0).
+      // Worker mới poll emergency_exit flag mỗi 5s, os._exit, K8s respawn ~20-30s.
+      // Allow up to 90s tổng.
+      setKillPhase('waiting_restart')
+      const POLL_INTERVAL_MS = 3000
+      const MAX_WAIT_MS = 90000
+      const startedAt = Date.now()
+      let workerReady = false
+
+      while (Date.now() - startedAt < MAX_WAIT_MS) {
+        await new Promise(r => setTimeout(r, POLL_INTERVAL_MS))
+        try {
+          const h = await fetch(`${API_BASE}/v1/health`).then(r => r.json())
+          // workers_busy=0 nghĩa worker mới đã ready và idle.
+          // workers_alive>=1 đảm bảo có ít nhất 1 pod live.
+          if (h.workers_busy === 0 && h.workers_alive >= 1) {
+            workerReady = true
+            break
+          }
+        } catch {
+          // ignore intermittent failures khi pod đang restart
+        }
+      }
+
+      const elapsed = Math.round((Date.now() - startedAt) / 1000)
+      const summary =
+        (workerReady ? '✅ Killed + Worker restarted.' : '⚠️ Killed, nhưng worker chưa ready sau 90s.') +
+        `\n\nSessions cancelled: ${killBody.cancelled_count}` +
+        `\nQueue cleared:      ${killBody.queue_cleared_count}` +
+        `\nWorkers removed:    ${killBody.dead_workers_removed}` +
+        `\nWait elapsed:       ${elapsed}s` +
+        (workerReady
+          ? '\n\nBạn có thể run scenario mới ngay.'
+          : '\n\nWorker pod có thể đang rollout chậm — đợi thêm 30s rồi check /v1/health, hoặc K8s Dashboard.')
+      alert(summary)
+    } catch (err) {
+      alert(`❌ Network error: ${err.message}`)
+    } finally {
+      setKilling(false)
+      setKillPhase(null)
+    }
+  }, [])
+
   const handleReset = useCallback(async () => {
     if (esRef.current) esRef.current.close()
     if (sessionId) {
       await fetch(`${API_BASE}/v1/sessions/${sessionId}/cancel`, { method: 'POST' }).catch(() => {})
     }
+    // Close browser context ở worker — clear cookies/storage để run sau fresh state.
+    // Endpoint /v1/browser/reset cancel session đang chạy + signal worker close browser
+    // (xem routes/browser.py). Safe to call kể cả không có session active.
+    await fetch(`${API_BASE}/v1/browser/reset`, { method: 'POST' }).catch(() => {})
     setSessionId(null)
     setSteps([])
     setChatMsgs([])
     setStatus('idle')
     setErrorMsg('')
     setDuration(null)
+    setSessionName('')
+    // Giữ generatedYaml để user còn thấy lịch sử YAML đã gen — không clear.
+    // queryText/yamlText cũng giữ để user re-run nhanh không phải gõ lại.
   }, [sessionId])
 
   const sessionLogUrl = useMemo(() => {
@@ -361,6 +566,12 @@ export default function App() {
       {scenariosPageOpen && (
         <ScenariosPage onClose={() => setScenariosPageOpen(false)} />
       )}
+      {generatePageOpen && (
+        <GeneratePage onClose={() => setGeneratePageOpen(false)} />
+      )}
+      {adminSessionsOpen && (
+        <AdminSessionsPage onClose={() => setAdminSessionsOpen(false)} />
+      )}
 
       <aside className={s.sidebar}>
         <h2 className={s.logo}>AI Tool Web</h2>
@@ -369,10 +580,28 @@ export default function App() {
         <button
           className={s.btnSecondary}
           onClick={() => setScenariosPageOpen(true)}
-          style={{ marginBottom: 12 }}
+          style={{ marginBottom: 8 }}
         >
           📚 Manage scenarios
         </button>
+
+        <button
+          className={s.btnSecondary}
+          onClick={() => setGeneratePageOpen(true)}
+          style={{ marginBottom: 8 }}
+        >
+          🤖 Generate YAML (LLM)
+        </button>
+
+        {isAdmin && (
+          <button
+            className={s.btnSecondary}
+            onClick={() => setAdminSessionsOpen(true)}
+            style={{ marginBottom: 12, borderColor: '#58a6ff', color: '#58a6ff' }}
+          >
+            🛠 Admin — Sessions
+          </button>
+        )}
 
         {scenarioError && (
           <div style={{ color: '#f85149', fontSize: 12, marginBottom: 12 }}>
@@ -381,24 +610,127 @@ export default function App() {
         )}
 
         <section className={s.section}>
-          <label className={s.label}>Scenario</label>
-          <select
-            className={s.select}
-            value={scenarioId}
-            onChange={e => setScenarioId(e.target.value)}
-            disabled={isRunning || scenarios.length === 0}
-          >
-            {scenarios.length === 0 && <option value="">(chưa load)</option>}
-            {scenarios.map(sc => (
-              <option key={sc.id} value={sc.id}>
-                {sc.name}{sc.source_type === 'builtin' ? ' (builtin)' : ''}
-              </option>
-            ))}
-          </select>
+          <label className={s.label}>Session name (optional)</label>
+          <input
+            className={s.input}
+            type="text"
+            value={sessionName}
+            onChange={e => setSessionName(e.target.value.slice(0, 120))}
+            placeholder="VD: Test login QA, Demo cho khách..."
+            disabled={isRunning}
+            maxLength={120}
+          />
         </section>
 
-        {/* URL override */}
-        {needsUrlOverride && (
+        <section className={s.section}>
+          <label className={s.label}>Run mode</label>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 12 }}>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: isRunning ? 'not-allowed' : 'pointer' }}>
+              <input
+                type="radio"
+                name="runMode"
+                value="scenario"
+                checked={runMode === 'scenario'}
+                onChange={() => setRunMode('scenario')}
+                disabled={isRunning}
+              />
+              <span>📚 Scenario có sẵn</span>
+            </label>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: isRunning ? 'not-allowed' : 'pointer' }}>
+              <input
+                type="radio"
+                name="runMode"
+                value="query"
+                checked={runMode === 'query'}
+                onChange={() => setRunMode('query')}
+                disabled={isRunning}
+              />
+              <span>💬 Query tự nhiên (LLM gen YAML)</span>
+            </label>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: isRunning ? 'not-allowed' : 'pointer' }}>
+              <input
+                type="radio"
+                name="runMode"
+                value="yaml"
+                checked={runMode === 'yaml'}
+                onChange={() => setRunMode('yaml')}
+                disabled={isRunning}
+              />
+              <span>📝 Paste YAML inline</span>
+            </label>
+          </div>
+        </section>
+
+        {runMode === 'query' && (
+          <>
+            <section className={s.section}>
+              <label className={s.label}>Query (mô tả task tự nhiên)</label>
+              <textarea
+                className={s.input}
+                value={queryText}
+                onChange={e => setQueryText(e.target.value)}
+                placeholder="VD: Đăng nhập chang.fpt.net với email và password, sau đó vào lịch sử trò chuyện"
+                disabled={isRunning}
+                rows={5}
+                style={{ resize: 'vertical', fontFamily: 'inherit' }}
+              />
+            </section>
+            <section className={s.section}>
+              <label className={s.label}>Site hint (optional)</label>
+              <input
+                className={s.input}
+                type="text"
+                value={querySiteHint}
+                onChange={e => setQuerySiteHint(e.target.value)}
+                placeholder="chang.fpt.net"
+                disabled={isRunning}
+              />
+            </section>
+          </>
+        )}
+
+        {runMode === 'yaml' && (
+          <section className={s.section}>
+            <label className={s.label}>YAML inline</label>
+            <textarea
+              className={s.input}
+              value={yamlText}
+              onChange={e => setYamlText(e.target.value)}
+              placeholder={'id: my_scenario\nname: ...\nstart_url: ...\nsteps:\n  - action: goto\n    url: ...'}
+              disabled={isRunning}
+              rows={10}
+              style={{ resize: 'vertical', fontFamily: 'monospace', fontSize: 11 }}
+            />
+          </section>
+        )}
+
+        {runMode === 'scenario' && (
+          <section className={s.section}>
+            <label className={s.label}>Scenario</label>
+            <select
+              className={s.select}
+              value={scenarioId}
+              onChange={e => setScenarioId(e.target.value)}
+              disabled={isRunning || scenarios.length === 0}
+            >
+              {scenarios.length === 0 && <option value="">(chưa load)</option>}
+              {scenarios.map(sc => {
+                const tag =
+                  sc.source_type === 'builtin' ? ' (builtin)' :
+                  sc.source_type === 'cloned'  ? ' (cloned)'  :
+                                                  ' (mine)'
+                return (
+                  <option key={sc.id} value={sc.id}>
+                    {sc.name}{tag}
+                  </option>
+                )
+              })}
+            </select>
+          </section>
+        )}
+
+        {/* URL override — chỉ scenario mode mới có spec để check needsUrlOverride */}
+        {runMode === 'scenario' && needsUrlOverride && (
           <section className={s.section}>
             <label className={s.label}>start_url *</label>
             <input
@@ -413,8 +745,8 @@ export default function App() {
 
         {/* Goal override removed — backend tự fallback từ spec, UI không cần */}
 
-        {/* Context inputs (unified from inputs[] or context_schema) */}
-        {contextInputs.length > 0 && (
+        {/* Context inputs (unified from inputs[] or context_schema) — chỉ scenario mode */}
+        {runMode === 'scenario' && contextInputs.length > 0 && (
           <section className={s.section}>
             <label className={s.label}>Context</label>
             {contextInputs.map(inp => {
@@ -472,12 +804,39 @@ export default function App() {
           <button
             className={s.btnPrimary}
             onClick={handleRun}
-            disabled={isRunning || !currentSpec}
+            disabled={
+              isRunning ||
+              (runMode === 'scenario' && !currentSpec) ||
+              (runMode === 'query' && !queryText.trim()) ||
+              (runMode === 'yaml' && !yamlText.trim())
+            }
           >
-            ▶ Chạy Agent
+            {runMode === 'query' ? '🤖 LLM gen + Run' :
+             runMode === 'yaml'  ? '▶ Run YAML' :
+                                    '▶ Chạy Agent'}
           </button>
           <button className={s.btnSecondary} onClick={handleReset}>🔄 Reset</button>
         </div>
+
+        {isAdmin && (
+          <button
+            className={s.btnSecondary}
+            onClick={handleKillAll}
+            disabled={killing}
+            style={{
+              marginTop: 8,
+              width: '100%',
+              background: killing ? '#3a1f1f' : '#5a1f1f',
+              borderColor: '#8b2c2c',
+              color: '#ffb4b4',
+            }}
+            title="Cancel sessions + clear queue + force worker pod restart (admin only)"
+          >
+            {killPhase === 'clearing' && '💀 Clearing state…'}
+            {killPhase === 'waiting_restart' && '⏳ Waiting pod restart…'}
+            {!killPhase && '💀 Kill + Restart Worker'}
+          </button>
+        )}
 
         {sessionId && (
           <button
@@ -530,6 +889,73 @@ export default function App() {
       {/* Center — steps */}
       <main className={s.main}>
         <StatusBar status={status} stepCount={steps.length} duration={duration} errorMsg={errorMsg} />
+
+        {generatedYaml && (
+          <div style={{
+            margin: '12px 16px',
+            background: '#161b22',
+            border: '1px solid #30363d',
+            borderRadius: 6,
+            overflow: 'hidden',
+          }}>
+            <div style={{
+              padding: '10px 14px',
+              borderBottom: '1px solid #30363d',
+              display: 'flex',
+              alignItems: 'center',
+              gap: 10,
+              background: '#0d1117',
+            }}>
+              <span style={{ fontWeight: 600, fontSize: 13 }}>🤖 YAML đã LLM-gen</span>
+              <span style={{ fontSize: 11, color: '#8b949e', fontFamily: 'monospace' }}>
+                id: {generatedYaml.scenario_id} · {generatedYaml.model_used} ·
+                in {generatedYaml.tokens_in} / out {generatedYaml.tokens_out} tokens
+              </span>
+              <div style={{ marginLeft: 'auto', display: 'flex', gap: 6 }}>
+                <button
+                  onClick={handleCopyGeneratedYaml}
+                  style={{
+                    padding: '4px 10px',
+                    background: '#21262d',
+                    color: '#c9d1d9',
+                    border: '1px solid #30363d',
+                    borderRadius: 4,
+                    fontSize: 11,
+                    cursor: 'pointer',
+                  }}
+                >
+                  📋 Copy
+                </button>
+                <button
+                  onClick={handleEditGeneratedYaml}
+                  disabled={isRunning}
+                  style={{
+                    padding: '4px 10px',
+                    background: '#1f6feb',
+                    color: '#fff',
+                    border: 'none',
+                    borderRadius: 4,
+                    fontSize: 11,
+                    cursor: isRunning ? 'not-allowed' : 'pointer',
+                    opacity: isRunning ? 0.5 : 1,
+                  }}
+                >
+                  ✏ Sửa & chạy lại
+                </button>
+              </div>
+            </div>
+            <pre style={{
+              margin: 0,
+              padding: 14,
+              fontSize: 11,
+              fontFamily: 'monospace',
+              color: '#c9d1d9',
+              maxHeight: 240,
+              overflow: 'auto',
+              whiteSpace: 'pre',
+            }}>{generatedYaml.yaml}</pre>
+          </div>
+        )}
 
         <div className={s.steps}>
           {steps.length === 0 && status === 'idle' && (

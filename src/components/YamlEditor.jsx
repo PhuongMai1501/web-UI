@@ -1,15 +1,26 @@
 import { useState, useCallback } from 'react'
 import { userPost } from '../lib/api'
+import StepImageHint from './StepImageHint'
 import s from './YamlEditor.module.css'
 
 /**
  * YAML textarea + Validate button + error panel.
  * Parent controls `value` (controlled). Bấm Validate gọi /v1/scenarios/validate.
+ *
+ * Optional props (cho upload ảnh hint):
+ *   - scenarioCode: string — vd "user_hiepqn_xxx"
+ *   - versionNo:    number — version_no của revision đang xem
+ * Khi đủ 2 props → hiện button "📎 Upload ảnh" mở modal StepImageHint.
  */
-export default function YamlEditor({ value, onChange, disabled = false }) {
+export default function YamlEditor({
+  value, onChange, disabled = false,
+  scenarioCode = '', versionNo = null,
+}) {
   const [validation, setValidation] = useState(null)   // { parse_ok, validation_ok, errors }
   const [validating, setValidating] = useState(false)
   const [validateError, setValidateError] = useState('')
+  const [showImageModal, setShowImageModal] = useState(false)
+  const canUploadImage = Boolean(scenarioCode && versionNo)
 
   const handleValidate = useCallback(async () => {
     setValidating(true)
@@ -37,6 +48,17 @@ export default function YamlEditor({ value, onChange, disabled = false }) {
       <div className={s.toolbar}>
         <span className={s.label}>YAML</span>
         <div style={{ flex: 1 }} />
+        {canUploadImage && (
+          <button
+            className={s.btnValidate}
+            onClick={() => setShowImageModal(true)}
+            disabled={disabled}
+            title={`Upload ảnh hint vào revision v${versionNo}`}
+            style={{ marginRight: 8 }}
+          >
+            📎 Upload ảnh
+          </button>
+        )}
         <button
           className={s.btnValidate}
           onClick={handleValidate}
@@ -90,6 +112,15 @@ goal: "Tìm {keyword}"
             </ul>
           )}
         </div>
+      )}
+
+      {canUploadImage && (
+        <StepImageHint
+          open={showImageModal}
+          onClose={() => setShowImageModal(false)}
+          scenarioCode={scenarioCode}
+          versionNo={versionNo}
+        />
       )}
     </div>
   )

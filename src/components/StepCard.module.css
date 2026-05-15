@@ -79,6 +79,14 @@
 
 .noImg { font-size: 0.7rem; color: #484f58; }
 
+.loadErr {
+  margin-top: 4px;
+  font-size: 0.65rem;
+  color: #f85149;
+  text-align: center;
+  word-break: break-word;
+}
+
 .info { flex: 1; display: flex; flex-direction: column; gap: 6px; font-size: 0.8rem; min-width: 0; }
 .reason { color: #79c0ff; line-height: 1.4; }
 .detail { color: #8b949e; }

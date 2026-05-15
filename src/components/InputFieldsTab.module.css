@@ -1,0 +1,204 @@
+/* InputFieldsTab — table list + actions */
+
+.container {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 0;
+}
+.headerLeft {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 0.85rem;
+}
+.headerRight {
+  display: flex;
+  gap: 8px;
+}
+
+.count {
+  color: #8b949e;
+  font-weight: 600;
+}
+
+.badgeDraft {
+  background: #1f6feb;
+  color: #fff;
+  padding: 3px 8px;
+  border-radius: 10px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  letter-spacing: .04em;
+}
+.badgePublished {
+  background: #6e7681;
+  color: #fff;
+  padding: 3px 8px;
+  border-radius: 10px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  letter-spacing: .04em;
+}
+
+.btnAdd {
+  background: #238636;
+  color: #fff;
+  border: none;
+  padding: 6px 12px;
+  border-radius: 6px;
+  font-size: 0.85rem;
+  font-weight: 600;
+  cursor: pointer;
+  font-family: inherit;
+}
+.btnAdd:hover { background: #2ea043; }
+
+.warningBox {
+  padding: 8px 12px;
+  background: #2d2410;
+  border: 1px solid #9e6a03;
+  border-radius: 6px;
+  color: #d4a72c;
+  font-size: 0.8rem;
+}
+
+.empty {
+  padding: 20px;
+  text-align: center;
+  color: #8b949e;
+  font-style: italic;
+  background: #0d1117;
+  border: 1px dashed #30363d;
+  border-radius: 6px;
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.825rem;
+  color: #e6edf3;
+}
+.table thead th {
+  background: #0d1117;
+  text-align: left;
+  padding: 8px 10px;
+  border-bottom: 1px solid #30363d;
+  font-weight: 600;
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: .04em;
+  color: #8b949e;
+}
+.table tbody tr {
+  border-bottom: 1px solid #21262d;
+}
+.table tbody tr:hover {
+  background: #0d1117;
+}
+.table tbody td {
+  padding: 8px 10px;
+  vertical-align: middle;
+}
+
+.cellNum {
+  color: #6e7681;
+  text-align: center;
+  font-family: 'Consolas', monospace;
+}
+.cellCenter { text-align: center; }
+.cellMuted {
+  color: #8b949e;
+  font-size: 0.78rem;
+}
+.phase2Badge {
+  display: inline-block;
+  margin-left: 4px;
+  font-size: 0.78rem;
+  cursor: help;
+}
+.cellDesc {
+  color: #8b949e;
+  font-size: 0.78rem;
+  max-width: 280px;
+}
+.dim { color: #6e7681; }
+
+.codeKey {
+  background: #0d1117;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-family: 'Consolas', monospace;
+  font-size: 0.78rem;
+  color: #79c0ff;
+}
+
+.typePill {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 10px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  text-transform: lowercase;
+  letter-spacing: .03em;
+}
+.type_string  { background: #1f6feb22; color: #58a6ff; }
+.type_secret  { background: #f8514922; color: #ff7b72; }
+.type_number  { background: #d29922aa; color: #ffd33d; }
+.type_bool    { background: #56d36422; color: #56d364; }
+
+.cellActions {
+  display: flex;
+  gap: 4px;
+  justify-content: flex-end;
+}
+.btnIcon, .btnEdit, .btnDelete {
+  background: transparent;
+  border: 1px solid #30363d;
+  color: #8b949e;
+  padding: 4px 8px;
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: 0.8rem;
+  font-family: inherit;
+  line-height: 1;
+}
+.btnIcon:hover, .btnEdit:hover { background: #1f2430; color: #e6edf3; border-color: #58a6ff; }
+.btnDelete:hover { background: #2d1418; color: #ff7b72; border-color: #f85149; }
+.btnIcon:disabled { opacity: 0.3; cursor: not-allowed; }
+
+.hintBox {
+  padding: 8px 12px;
+  background: #0d1117;
+  border: 1px solid #21262d;
+  border-radius: 6px;
+  color: #6e7681;
+  font-size: 0.75rem;
+}
+.hintBox code {
+  background: #161b22;
+  padding: 1px 4px;
+  border-radius: 3px;
+  color: #79c0ff;
+  font-size: 0.72rem;
+}
+
+.muted {
+  color: #8b949e;
+  font-style: italic;
+  padding: 12px;
+}
+.errorBox {
+  padding: 10px 12px;
+  background: #2d1418;
+  border: 1px solid #f85149;
+  border-radius: 4px;
+  color: #ff7b72;
+  font-size: 0.85rem;
+}

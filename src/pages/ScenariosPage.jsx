@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react'
 import NewScenarioModal from '../components/NewScenarioModal'
 import YamlEditor from '../components/YamlEditor'
+import InputFieldsTab from '../components/InputFieldsTab'
 import {
   userGet, userDelete, userPut, userPost,
   getAdminToken, setAdminToken,
@@ -205,6 +206,8 @@ function ScenarioDetail({ scenarioId, isAdmin, onArchive, onRefresh }) {
   const [editYaml, setEditYaml] = useState('')
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState('')
+  // Tab inside revision detail
+  const [revTab, setRevTab] = useState('inputs')  // 'inputs' | 'yaml'
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -231,7 +234,17 @@ function ScenarioDetail({ scenarioId, isAdmin, onArchive, onRefresh }) {
     setEditing(false)
     setEditYaml('')
     setSaveError('')
+    setRevTab('inputs')   // reset tab về Inputs khi đổi scenario
   }, [scenarioId])
+
+  // Re-fetch revContent (raw_yaml) — gọi từ InputFieldsTab sau khi mutate
+  // để view YAML refresh với auto-gen block mới
+  const refreshRevContent = useCallback(() => {
+    if (!selectedRevId || !scenarioId) return
+    userGet(`/v1/scenarios/${scenarioId}/revisions/${selectedRevId}`)
+      .then(setRevContent)
+      .catch(err => setError(err.message))
+  }, [scenarioId, selectedRevId])
 
   useEffect(() => {
     if (!selectedRevId || !scenarioId) {
@@ -400,7 +413,35 @@ function ScenarioDetail({ scenarioId, isAdmin, onArchive, onRefresh }) {
               </button>
             )}
           </div>
-          <pre className={s.yamlView}>{revContent.raw_yaml}</pre>
+
+          {/* Tab system: Inputs (form) | YAML (text view) */}
+          <div className={s.revTabBar}>
+            <button
+              className={`${s.revTabBtn} ${revTab === 'inputs' ? s.revTabActive : ''}`}
+              onClick={() => setRevTab('inputs')}
+            >
+              📝 Inputs
+            </button>
+            <button
+              className={`${s.revTabBtn} ${revTab === 'yaml' ? s.revTabActive : ''}`}
+              onClick={() => setRevTab('yaml')}
+            >
+              📋 YAML
+            </button>
+          </div>
+
+          {revTab === 'inputs' && (
+            <InputFieldsTab
+              scenarioCode={scenarioId}
+              versionNo={revContent.version_no}
+              onRefresh={refreshRevContent}
+            />
+          )}
+
+          {revTab === 'yaml' && (
+            <pre className={s.yamlView}>{revContent.raw_yaml}</pre>
+          )}
+
           {revContent.static_validation_errors && revContent.static_validation_errors.length > 0 && (
             <div className={s.errorBox}>
               <strong>Validation errors:</strong>
@@ -437,7 +478,13 @@ function ScenarioDetail({ scenarioId, isAdmin, onArchive, onRefresh }) {
               </button>
             </div>
           </div>
-          <YamlEditor value={editYaml} onChange={setEditYaml} disabled={saving} />
+          <YamlEditor
+            value={editYaml}
+            onChange={setEditYaml}
+            disabled={saving}
+            scenarioCode={scenarioId}
+            versionNo={revContent?.version_no}
+          />
           {saveError && <div className={s.errorBox}>⚠ {saveError}</div>}
         </>
       )}

@@ -10,6 +10,7 @@ const ACTION_COLOR = {
 export default function StepCard({ step, apiUrl, sessionId, onImageClick }) {
   const [imgSrc, setImgSrc] = useState(null)   // null = chưa load, string = loaded
   const [loading, setLoading] = useState(false)
+  const [loadError, setLoadError] = useState('')
 
   const type = step._type || step.action || 'step'
   const action = step.action || type
@@ -20,16 +21,32 @@ export default function StepCard({ step, apiUrl, sessionId, onImageClick }) {
   const annotatedUrl  = step.annotated_screenshot_url ? `${apiUrl}${step.annotated_screenshot_url}` : null
   const displayUrl    = annotatedUrl || screenshotUrl
 
+  const tryFetch = async (url) => {
+    const r = await fetch(url)
+    if (!r.ok) throw new Error(`HTTP ${r.status}`)
+    return URL.createObjectURL(await r.blob())
+  }
+
   const loadImage = async () => {
     if (!displayUrl || loading) return
     setLoading(true)
+    setLoadError('')
     try {
-      const r = await fetch(displayUrl)
-      if (r.ok) {
-        const blob = await r.blob()
-        setImgSrc(URL.createObjectURL(blob))
+      let blobUrl
+      try {
+        blobUrl = await tryFetch(displayUrl)
+      } catch (e) {
+        // Annotated 404 → fallback về screenshot thường
+        if (displayUrl === annotatedUrl && screenshotUrl) {
+          blobUrl = await tryFetch(screenshotUrl)
+        } else {
+          throw e
+        }
       }
-    } catch {}
+      setImgSrc(blobUrl)
+    } catch (e) {
+      setLoadError(e.message || 'fetch failed')
+    }
     setLoading(false)
   }
 
@@ -65,9 +82,12 @@ export default function StepCard({ step, apiUrl, sessionId, onImageClick }) {
                 <div className={s.imgHint}>🔍 Click để phóng to</div>
               </div>
             ) : (
-              <button className={s.loadBtn} onClick={loadImage} disabled={loading}>
-                {loading ? '⏳ Đang tải…' : '🖼 Load screenshot'}
-              </button>
+              <>
+                <button className={s.loadBtn} onClick={loadImage} disabled={loading}>
+                  {loading ? '⏳ Đang tải…' : loadError ? '🔁 Thử lại' : '🖼 Load screenshot'}
+                </button>
+                {loadError && <div className={s.loadErr}>⚠️ {loadError}</div>}
+              </>
             )
           ) : (
             <span className={s.noImg}>no screenshot</span>

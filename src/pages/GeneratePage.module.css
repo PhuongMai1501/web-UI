@@ -1,0 +1,262 @@
+.overlay {
+  position: fixed;
+  inset: 0;
+  background: #0d1117;
+  color: #e6edf3;
+  z-index: 900;
+  display: flex;
+  flex-direction: column;
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  padding: 14px 22px;
+  border-bottom: 1px solid #30363d;
+  gap: 10px;
+}
+.header h2 { margin: 0; font-size: 1.1rem; font-weight: 600; }
+
+.spacer { flex: 1; }
+
+.close {
+  background: transparent;
+  border: none;
+  color: #8b949e;
+  font-size: 1.6rem;
+  cursor: pointer;
+  padding: 0 10px;
+  line-height: 1;
+}
+.close:hover { color: #f85149; }
+
+.content {
+  flex: 1;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+  padding: 18px 22px;
+  overflow: hidden;
+}
+
+.panel {
+  background: #161b22;
+  border: 1px solid #30363d;
+  border-radius: 8px;
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  overflow: auto;
+}
+
+.panelTitle {
+  margin: 0 0 14px;
+  font-size: 0.95rem;
+  font-weight: 600;
+  color: #58a6ff;
+}
+
+.label {
+  display: block;
+  font-size: 0.78rem;
+  color: #8b949e;
+  margin: 10px 0 4px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+
+.hint {
+  text-transform: none;
+  font-weight: 400;
+  color: #6e7681;
+  margin-left: 6px;
+  font-size: 0.72rem;
+}
+
+.input {
+  width: 100%;
+  padding: 7px 10px;
+  background: #0d1117;
+  border: 1px solid #30363d;
+  border-radius: 6px;
+  color: #c9d1d9;
+  font-size: 0.85rem;
+}
+.input:focus {
+  outline: none;
+  border-color: #58a6ff;
+}
+
+.textarea {
+  width: 100%;
+  padding: 10px;
+  background: #0d1117;
+  border: 1px solid #30363d;
+  border-radius: 6px;
+  color: #c9d1d9;
+  font-size: 0.88rem;
+  font-family: inherit;
+  resize: vertical;
+}
+.textarea:focus {
+  outline: none;
+  border-color: #58a6ff;
+}
+
+.yamlOut {
+  width: 100%;
+  padding: 10px;
+  background: #0d1117;
+  border: 1px solid #30363d;
+  border-radius: 6px;
+  color: #c9d1d9;
+  font-size: 0.78rem;
+  font-family: 'Fira Code', 'Consolas', monospace;
+  resize: vertical;
+  line-height: 1.4;
+}
+
+.presetRow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.btnPreset {
+  padding: 4px 10px;
+  background: #21262d;
+  border: 1px solid #30363d;
+  border-radius: 4px;
+  color: #c9d1d9;
+  font-size: 0.78rem;
+  cursor: pointer;
+}
+.btnPreset:hover:not(:disabled) {
+  background: #30363d;
+  border-color: #58a6ff;
+}
+.btnPreset:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.btnGenerate {
+  margin-top: 16px;
+  padding: 10px 18px;
+  background: #238636;
+  color: #fff;
+  border: none;
+  border-radius: 6px;
+  font-size: 0.9rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.btnGenerate:hover:not(:disabled) { background: #2ea043; }
+.btnGenerate:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.btnSmall {
+  padding: 5px 12px;
+  background: #21262d;
+  border: 1px solid #30363d;
+  border-radius: 4px;
+  color: #c9d1d9;
+  font-size: 0.78rem;
+  cursor: pointer;
+}
+.btnSmall:hover { background: #30363d; border-color: #58a6ff; }
+
+.toolbarRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 10px;
+}
+
+.error {
+  margin-top: 12px;
+  padding: 10px 12px;
+  background: rgba(248, 81, 73, 0.1);
+  border-left: 3px solid #f85149;
+  border-radius: 4px;
+  color: #ffa198;
+  font-size: 0.85rem;
+}
+
+.empty {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #6e7681;
+  font-size: 0.9rem;
+  text-align: center;
+  padding: 30px 20px;
+}
+
+.metaRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 10px;
+  padding: 10px;
+  background: #0d1117;
+  border-radius: 6px;
+  border: 1px solid #30363d;
+}
+
+.metaItem {
+  font-size: 0.78rem;
+  color: #8b949e;
+}
+.metaItem code {
+  background: #21262d;
+  padding: 2px 6px;
+  border-radius: 3px;
+  color: #79c0ff;
+  font-size: 0.78rem;
+}
+
+.badgeOk {
+  padding: 4px 10px;
+  background: #238636;
+  color: #fff;
+  border-radius: 4px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+}
+
+.badgeFail {
+  padding: 4px 10px;
+  background: #da3633;
+  color: #fff;
+  border-radius: 4px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+}
+
+.errorList {
+  margin: 6px 0 12px;
+  padding-left: 20px;
+  font-size: 0.82rem;
+  color: #ffa198;
+}
+.errorList li {
+  margin-bottom: 4px;
+}
+.errorList code {
+  background: rgba(248, 81, 73, 0.15);
+  padding: 2px 6px;
+  border-radius: 3px;
+  color: #ffa198;
+  font-size: 0.78rem;
+  font-family: monospace;
+}
