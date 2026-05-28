@@ -179,7 +179,7 @@ export default function GeneratePage({ onClose }) {
               {result.ok && result.yaml && (
                 <>
                   <div className={s.toolbarRow}>
-                    <span className={s.label}>YAML (paste vào POST /v1/sessions field scenario_yaml)</span>
+                    <span className={s.label}>YAML (paste vào POST /v1/tasks/{'{task_id}'}/run field scenario_yaml)</span>
                     <button className={s.btnSmall} onClick={onCopyYaml} type="button">
                       {copied ? '✓ Đã copy' : '📋 Copy YAML'}
                     </button>

@@ -1,7 +1,6 @@
 import { useState, useEffect, useCallback } from 'react'
 import NewScenarioModal from '../components/NewScenarioModal'
 import YamlEditor from '../components/YamlEditor'
-import InputFieldsTab from '../components/InputFieldsTab'
 import {
   userGet, userDelete, userPut, userPost,
   getAdminToken, setAdminToken,
@@ -234,11 +233,10 @@ function ScenarioDetail({ scenarioId, isAdmin, onArchive, onRefresh }) {
     setEditing(false)
     setEditYaml('')
     setSaveError('')
-    setRevTab('inputs')   // reset tab về Inputs khi đổi scenario
+    setRevTab('yaml')     // reset tab về YAML khi đổi scenario (tab Inputs đã drop 2026-05-28)
   }, [scenarioId])
 
-  // Re-fetch revContent (raw_yaml) — gọi từ InputFieldsTab sau khi mutate
-  // để view YAML refresh với auto-gen block mới
+  // refreshRevContent: re-fetch raw_yaml sau khi mutate (đã giữ vì có thể callers khác)
   const refreshRevContent = useCallback(() => {
     if (!selectedRevId || !scenarioId) return
     userGet(`/v1/scenarios/${scenarioId}/revisions/${selectedRevId}`)
@@ -366,7 +364,7 @@ function ScenarioDetail({ scenarioId, isAdmin, onArchive, onRefresh }) {
       <table className={s.revTable}>
         <thead>
           <tr>
-            <th>v</th><th>id</th><th>status</th><th>test run</th><th>created_by</th><th>created</th><th></th>
+            <th>v</th><th>id</th><th>status</th><th>test run</th><th>created</th><th></th>
           </tr>
         </thead>
         <tbody>
@@ -384,7 +382,6 @@ function ScenarioDetail({ scenarioId, isAdmin, onArchive, onRefresh }) {
                 {r.static_validation_status === 'pending' && <span className={s.sWait}>pending</span>}
               </td>
               <td>{r.last_test_run_status || '—'}</td>
-              <td>{r.created_by}</td>
               <td>{new Date(r.created_at).toLocaleString('vi-VN')}</td>
               <td>
                 {r.id === publishedId && <span className={s.badgePubTag}>PUB</span>}
@@ -414,33 +411,9 @@ function ScenarioDetail({ scenarioId, isAdmin, onArchive, onRefresh }) {
             )}
           </div>
 
-          {/* Tab system: Inputs (form) | YAML (text view) */}
-          <div className={s.revTabBar}>
-            <button
-              className={`${s.revTabBtn} ${revTab === 'inputs' ? s.revTabActive : ''}`}
-              onClick={() => setRevTab('inputs')}
-            >
-              📝 Inputs
-            </button>
-            <button
-              className={`${s.revTabBtn} ${revTab === 'yaml' ? s.revTabActive : ''}`}
-              onClick={() => setRevTab('yaml')}
-            >
-              📋 YAML
-            </button>
-          </div>
-
-          {revTab === 'inputs' && (
-            <InputFieldsTab
-              scenarioCode={scenarioId}
-              versionNo={revContent.version_no}
-              onRefresh={refreshRevContent}
-            />
-          )}
-
-          {revTab === 'yaml' && (
-            <pre className={s.yamlView}>{revContent.raw_yaml}</pre>
-          )}
+          {/* Tab Inputs (form CRUD scenario_input_fields) đã DROP 2026-05-28 —
+              giờ chỉ còn YAML view. Edit YAML trực tiếp qua nút Edit ở trên. */}
+          <pre className={s.yamlView}>{revContent.raw_yaml}</pre>
 
           {revContent.static_validation_errors && revContent.static_validation_errors.length > 0 && (
             <div className={s.errorBox}>

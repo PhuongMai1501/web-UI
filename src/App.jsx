@@ -15,6 +15,15 @@ function nowTime() {
   return new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
 }
 
+// Generate task_id mới — 1 task = 1 conversation (vòng đời UI tab).
+// Format khớp với pattern Sup Agent: `t-<12hex>`. Reuse Crypto API nếu có.
+function generateTaskId() {
+  const rand = (typeof crypto !== 'undefined' && crypto.randomUUID)
+    ? crypto.randomUUID().replace(/-/g, '').slice(0, 12)
+    : Math.random().toString(16).slice(2, 14).padEnd(12, '0')
+  return `t-${rand}`
+}
+
 function isPasswordField(name) {
   return /password|pwd|secret|token/i.test(name)
 }
@@ -70,7 +79,18 @@ export default function App() {
   const [formValues, setFormValues] = useState({})
   const [maxSteps, setMaxSteps]     = useState(20)
 
-  // Session state
+  // Task state — task_id wraps nhiều session iterations cho cùng 1 conversation.
+  // Sup Agent gen task_id 1 lần per conversation; UI test mô phỏng pattern này.
+  // User có thể nhấn "🆕 New task" để reset (vd test conversation mới).
+  const [taskId, setTaskId] = useState(() => generateTaskId())
+  const [iteration, setIteration] = useState(0)
+  const [cancelledPrev, setCancelledPrev] = useState(0)
+  // Toggle cancel_prev_iterations — default true (auto-cancel iter cũ).
+  // Tắt khi muốn A/B test chạy parallel iter cùng task.
+  const [autoCancelPrev, setAutoCancelPrev] = useState(true)
+
+  // Session state — session_id của iteration latest (mỗi iter = 1 session_id).
+  // Hiển thị làm debug info; mọi action route qua task_id (không cần track sid).
   const [sessionId, setSessionId] = useState(null)
   const [sessionStartedAt, setSessionStartedAt] = useState(null)  // Date — dùng build CDN URL log
   const [steps, setSteps]         = useState([])
@@ -337,16 +357,18 @@ export default function App() {
       addChat('agent', 'info', `Bắt đầu scenario: ${scenarioId}`)
     }
 
+    // cancel_prev_iterations là default true ở backend, gửi explicit khi user tắt.
+    if (!autoCancelPrev) body.cancel_prev_iterations = false
+
     setStatus('running')
 
     try {
-      const res = await fetch(`${API_BASE}/v1/sessions`, {
+      // Task-centric API: POST /v1/tasks/{task_id}/run thay /v1/sessions cũ.
+      // task_id nằm trong URL path, KHÔNG cần truyền trong body.
+      const res = await fetch(`${API_BASE}/v1/tasks/${encodeURIComponent(taskId)}/run`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          // Truyền X-User-Id để API gắn user_id vào session record (admin
-          // monitor hiển thị ai tạo session). Backward compat: API không
-          // require header này cho POST /v1/sessions.
           'X-User-Id': USER_ID,
         },
         body: JSON.stringify(body),
@@ -354,7 +376,7 @@ export default function App() {
 
       if (!res.ok) {
         const err = await res.json().catch(() => ({ detail: res.statusText }))
-        const msg = `Tạo session lỗi: ${err.detail || res.statusText}`
+        const msg = `Tạo iteration lỗi: ${err.detail || res.statusText}`
         setErrorMsg(msg)
         addChat('agent', 'error', msg)
         setStatus('error')
@@ -362,11 +384,17 @@ export default function App() {
       }
 
       const payload = await res.json()
-      const { session_id, stream_url, queue_position } = payload
+      const { session_id, queue_position, iteration: iter, cancelled_prev_count } = payload
       setSessionId(session_id)
+      setIteration(iter || 1)
+      setCancelledPrev(cancelled_prev_count || 0)
       setSessionStartedAt(new Date())
       const queueMsg = queue_position > 1 ? ` — hàng đợi #${queue_position}` : ''
-      addChat('agent', 'info', `Session: ${session_id.slice(0, 8)}…${queueMsg}`)
+      const prevMsg = cancelled_prev_count > 0 ? ` (đã cancel ${cancelled_prev_count} iter cũ)` : ''
+      addChat(
+        'agent', 'info',
+        `Iter ${iter || 1} — session ${session_id.slice(0, 8)}…${queueMsg}${prevMsg}`,
+      )
 
       // Mode query: API trả YAML đã LLM-gen ngay trong response create.
       // Lưu để hiển thị editor — user có thể sửa và Re-run lại bằng mode yaml.
@@ -384,7 +412,9 @@ export default function App() {
         )
       }
 
-      const es = new EventSource(`${API_BASE}${stream_url}`)
+      // Task-centric stream: KHÔNG dùng stream_url từ response (session-level).
+      // Mở /v1/tasks/{task_id}/stream — tự attach iter latest, kể cả re-run.
+      const es = new EventSource(`${API_BASE}/v1/tasks/${encodeURIComponent(taskId)}/stream`)
       esRef.current = es
       attachSSE(es)
     } catch (err) {
@@ -392,19 +422,24 @@ export default function App() {
       addChat('agent', 'error', err.message)
       setStatus('error')
     }
-  }, [runMode, currentSpec, scenarioId, formValues, maxSteps, contextInputs,
-      needsGoalOverride, needsUrlOverride, sessionName,
+  }, [taskId, autoCancelPrev, runMode, currentSpec, scenarioId, formValues, maxSteps,
+      contextInputs, needsGoalOverride, needsUrlOverride, sessionName,
       queryText, querySiteHint, yamlText, addChat, attachSSE])
 
   const handleResume = useCallback(async (answer) => {
-    if (!sessionId) return
+    if (!taskId) return
     addChat('user', 'user', answer)
     setStatus('running')
 
     try {
-      const res = await fetch(`${API_BASE}/v1/sessions/${sessionId}/resume`, {
+      // Task-centric resume — gửi answer cho iter latest waiting_for_user.
+      // Backend tự pick session_id từ task_id (Sup Agent không cần track).
+      const res = await fetch(`${API_BASE}/v1/tasks/${encodeURIComponent(taskId)}/resume`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'X-User-Id': USER_ID,
+        },
         body: JSON.stringify({ answer }),
       })
       if (!res.ok) {
@@ -419,7 +454,7 @@ export default function App() {
       addChat('agent', 'error', err.message)
       setStatus('error')
     }
-  }, [sessionId, addChat])
+  }, [taskId, addChat])
 
   const handleKillAll = useCallback(async () => {
     // 2-step confirmation — endpoint clear Redis state + signal worker self-exit
@@ -512,36 +547,67 @@ export default function App() {
 
   const handleReset = useCallback(async () => {
     if (esRef.current) esRef.current.close()
-    if (sessionId) {
-      await fetch(`${API_BASE}/v1/sessions/${sessionId}/cancel`, { method: 'POST' }).catch(() => {})
+    if (taskId && status !== 'idle' && status !== 'done') {
+      // Task-centric cancel — cancel iter latest non-terminal trong task.
+      await fetch(`${API_BASE}/v1/tasks/${encodeURIComponent(taskId)}/cancel`, {
+        method: 'POST',
+        headers: { 'X-User-Id': USER_ID },
+      }).catch(() => {})
     }
     // Close browser context ở worker — clear cookies/storage để run sau fresh state.
     // Endpoint /v1/browser/reset cancel session đang chạy + signal worker close browser
     // (xem routes/browser.py). Safe to call kể cả không có session active.
     await fetch(`${API_BASE}/v1/browser/reset`, { method: 'POST' }).catch(() => {})
     setSessionId(null)
+    setIteration(0)
+    setCancelledPrev(0)
     setSteps([])
     setChatMsgs([])
     setStatus('idle')
     setErrorMsg('')
     setDuration(null)
     setSessionName('')
-    // Giữ generatedYaml để user còn thấy lịch sử YAML đã gen — không clear.
-    // queryText/yamlText cũng giữ để user re-run nhanh không phải gõ lại.
-  }, [sessionId])
+    // Giữ taskId để re-run là iteration tiếp theo của cùng conversation.
+    // Giữ generatedYaml + queryText/yamlText để user re-run nhanh.
+  }, [taskId, status])
+
+  // 🆕 New task — reset task_id để mô phỏng conversation mới (Sup Agent gen task_id mới).
+  const handleNewTask = useCallback(async () => {
+    if (esRef.current) esRef.current.close()
+    if (taskId && status !== 'idle' && status !== 'done') {
+      await fetch(`${API_BASE}/v1/tasks/${encodeURIComponent(taskId)}/cancel`, {
+        method: 'POST',
+        headers: { 'X-User-Id': USER_ID },
+      }).catch(() => {})
+    }
+    setTaskId(generateTaskId())
+    setSessionId(null)
+    setIteration(0)
+    setCancelledPrev(0)
+    setSteps([])
+    setChatMsgs([])
+    setStatus('idle')
+    setErrorMsg('')
+    setDuration(null)
+    setSessionName('')
+    setGeneratedYaml(null)
+    addChat('agent', 'info', '🆕 Task mới — task_id đã reset.')
+  }, [taskId, status, addChat])
 
   const sessionLogUrl = useMemo(() => {
     if (!sessionId) return null
     // session.json — rich diagnostic của runner (llm_prompt, llm_raw_response,
     // action chosen). Worker copy từ run_dir của runner sang session_dir + upload
     // (xem job_handler._copy_runner_session_json).
-    // Path: public/tool-web/prod/sessions/{YYYY/MM/DD}/{session_id}/session.json
+    // Path mới (CDN grouping by task_id từ 2026-05-18):
+    //   public/tool-web/prod/sessions/{YYYY/MM/DD}/{task_id}/{session_id}/session.json
     const d = sessionStartedAt || new Date()
     const yyyy = d.getUTCFullYear()
     const mm = String(d.getUTCMonth() + 1).padStart(2, '0')
     const dd = String(d.getUTCDate()).padStart(2, '0')
-    return `https://cdn.fstats.ai/changchatbot/public/tool-web/prod/sessions/${yyyy}/${mm}/${dd}/${sessionId}/session.json`
-  }, [sessionId, sessionStartedAt])
+    const taskSegment = taskId ? `${taskId}/` : ''
+    return `https://cdn.fstats.ai/changchatbot/public/tool-web/prod/sessions/${yyyy}/${mm}/${dd}/${taskSegment}${sessionId}/session.json`
+  }, [sessionId, sessionStartedAt, taskId])
 
   const handleViewLog = useCallback(() => {
     if (!sessionLogUrl) return
@@ -816,6 +882,57 @@ export default function App() {
                                     '▶ Chạy Agent'}
           </button>
           <button className={s.btnSecondary} onClick={handleReset}>🔄 Reset</button>
+          <button
+            className={s.btnSecondary}
+            onClick={handleNewTask}
+            title="Reset task_id → mô phỏng conversation mới (Sup Agent gen task_id mới)"
+          >
+            🆕 New task
+          </button>
+        </div>
+
+        {/* Task info panel — task-centric API status */}
+        <div
+          style={{
+            marginTop: 10,
+            padding: 8,
+            background: '#0d1117',
+            border: '1px solid #30363d',
+            borderRadius: 6,
+            fontSize: 11,
+          }}
+        >
+          <div style={{ color: '#8b949e', marginBottom: 4 }}>
+            Task: <code style={{ color: '#7ee787', fontSize: 10 }}>{taskId}</code>
+            {iteration > 0 && (
+              <span style={{ color: '#79c0ff', marginLeft: 8 }}>
+                · Iter <b>{iteration}</b>
+              </span>
+            )}
+            {cancelledPrev > 0 && (
+              <span style={{ color: '#ffa657', marginLeft: 8 }}>
+                · Auto-cancelled {cancelledPrev} iter cũ
+              </span>
+            )}
+          </div>
+          <label
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 6,
+              color: '#8b949e',
+              cursor: 'pointer',
+              fontSize: 10,
+            }}
+          >
+            <input
+              type="checkbox"
+              checked={autoCancelPrev}
+              onChange={e => setAutoCancelPrev(e.target.checked)}
+              style={{ margin: 0 }}
+            />
+            Auto-cancel prev iterations (default: ON cho user loop, OFF cho A/B test)
+          </label>
         </div>
 
         {isAdmin && (

@@ -11,6 +11,13 @@ function nowTime() {
   return new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
 }
 
+function generateTaskId() {
+  const rand = (typeof crypto !== 'undefined' && crypto.randomUUID)
+    ? crypto.randomUUID().replace(/-/g, '').slice(0, 12)
+    : Math.random().toString(16).slice(2, 14).padEnd(12, '0')
+  return `t-${rand}`
+}
+
 /**
  * SessionPanel — một panel độc lập quản lý 1 session.
  * Props:
@@ -20,6 +27,9 @@ function nowTime() {
  *   sharedPassword: string — password từ parent
  */
 export default function SessionPanel({ label, triggerRun = 0, sharedEmail = '', sharedPassword = '' }) {
+  // Mỗi panel = 1 task_id riêng (parallel A/B test). Auto-gen khi mount.
+  const [taskId, setTaskId]         = useState(() => generateTaskId())
+  const [iteration, setIteration]   = useState(0)
   const [sessionId, setSessionId]   = useState(null)
   const [steps, setSteps]           = useState([])
   const [status, setStatus]         = useState('idle')
@@ -138,10 +148,10 @@ export default function SessionPanel({ label, triggerRun = 0, sharedEmail = '', 
     if (effectiveEmail) context.email = effectiveEmail
     if (effectivePassword) context.password = effectivePassword
 
-    addChat('agent', 'info', `▶ Bắt đầu session`)
+    addChat('agent', 'info', `▶ Bắt đầu iteration mới`)
 
     try {
-      const res = await fetch(`${API_URL}/v1/sessions`, {
+      const res = await fetch(`${API_URL}/v1/tasks/${encodeURIComponent(taskId)}/run`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -160,11 +170,13 @@ export default function SessionPanel({ label, triggerRun = 0, sharedEmail = '', 
         return
       }
 
-      const { session_id, stream_url, queue_position } = await res.json()
+      const { session_id, queue_position, iteration: iter, cancelled_prev_count } = await res.json()
       setSessionId(session_id)
-      addChat('agent', 'info', `Session: ${session_id.slice(0, 8)}…  queue=${queue_position ?? 0}`)
+      setIteration(iter || 1)
+      const prevMsg = cancelled_prev_count > 0 ? ` (cancel ${cancelled_prev_count} cũ)` : ''
+      addChat('agent', 'info', `Iter ${iter || 1} — ${session_id.slice(0, 8)}…  queue=${queue_position ?? 0}${prevMsg}`)
 
-      const es = new EventSource(`${API_URL}${stream_url}`)
+      const es = new EventSource(`${API_URL}/v1/tasks/${encodeURIComponent(taskId)}/stream`)
       esRef.current = es
       attachSSE(es, session_id)
 
@@ -173,16 +185,16 @@ export default function SessionPanel({ label, triggerRun = 0, sharedEmail = '', 
       addChat('agent', 'error', err.message)
       setStatus('error')
     }
-  }, [effectiveEmail, effectivePassword, maxSteps, addChat, attachSSE])
+  }, [taskId, effectiveEmail, effectivePassword, maxSteps, addChat, attachSSE])
 
   const handleResume = useCallback(async (answer) => {
-    if (!sessionId) return
+    if (!taskId) return
     addChat('user', 'user', answer)
     setStatus('running')
     setChatOpen(false)
 
     try {
-      const res = await fetch(`${API_URL}/v1/sessions/${sessionId}/resume`, {
+      const res = await fetch(`${API_URL}/v1/tasks/${encodeURIComponent(taskId)}/resume`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ answer }),
@@ -195,7 +207,7 @@ export default function SessionPanel({ label, triggerRun = 0, sharedEmail = '', 
       }
 
       const lastStep = steps.at(-1)?.step ?? 0
-      const es = new EventSource(`${API_URL}/v1/sessions/${sessionId}/stream?lastEventId=${lastStep}`)
+      const es = new EventSource(`${API_URL}/v1/tasks/${encodeURIComponent(taskId)}/stream?lastEventId=${lastStep}`)
       esRef.current = es
       attachSSE(es, sessionId)
 
@@ -203,21 +215,24 @@ export default function SessionPanel({ label, triggerRun = 0, sharedEmail = '', 
       setErrorMsg(`Lỗi: ${err.message}`)
       setStatus('error')
     }
-  }, [sessionId, steps, addChat, attachSSE])
+  }, [taskId, sessionId, steps, addChat, attachSSE])
 
   const handleReset = useCallback(async () => {
     if (esRef.current) esRef.current.close()
-    if (sessionId) {
-      await fetch(`${API_URL}/v1/sessions/${sessionId}/cancel`, { method: 'POST' }).catch(() => {})
+    if (taskId && status !== 'idle' && status !== 'done') {
+      await fetch(`${API_URL}/v1/tasks/${encodeURIComponent(taskId)}/cancel`, { method: 'POST' }).catch(() => {})
     }
+    // Reset task_id mới khi reset panel — A/B test mỗi lần là task riêng.
+    setTaskId(generateTaskId())
     setSessionId(null)
+    setIteration(0)
     setSteps([])
     setChatMsgs([])
     setStatus('idle')
     setErrorMsg('')
     setDuration(null)
     setChatOpen(false)
-  }, [sessionId])
+  }, [taskId, status])
 
   const isRunning = status === 'running' || status === 'blocked'
 
@@ -232,7 +247,9 @@ export default function SessionPanel({ label, triggerRun = 0, sharedEmail = '', 
         <div className={s.headerTop}>
           <span className={s.label}>{label}</span>
           {sessionId && (
-            <code className={s.sid}>{sessionId.slice(0, 8)}…</code>
+            <code className={s.sid} title={`task=${taskId} · iter=${iteration} · session=${sessionId}`}>
+              {taskId.slice(0, 10)}… · iter {iteration}
+            </code>
           )}
         </div>
 
